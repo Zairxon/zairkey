@@ -24,9 +24,11 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
     private var capsLock = false
     private var lastShiftTime = 0L
 
-    /** «Фантомный» пробел после выбора слова из подсказок: знак препинания его съедает. */
+    /** «Фантомный» пробел (после подсказки или знака препинания): следующий знак его съедает. */
     private var autoSpacePending = false
-    private val attachLeft = ".,!?:;)]}»…%٪،؛؟" // знаки, которые липнут к слову (без пробела перед ними)
+    private val attachLeft = ".,!?:;)]}»”…%٪،؛؟" // знаки, которые липнут к слову (без пробела перед ними)
+    // После этих знаков ставим пробел. Кавычки « „ “ " ' и открывающие скобки сюда не входят.
+    private val spaceAfter = ".,!?:;…)]}»”،؛؟"
     // Апострофы/тутук белгиси — часть слова (узб. лат.): ' ' ʻ ʼ
     private val wordMarks = "'’ʻʼ"
 
@@ -136,10 +138,10 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
         val ic = currentInputConnection ?: return
         // Апостроф — часть слова, а не граница (узб. лат. o'g'li = ўғли — одно слово).
         val isWord = text.length == 1 && isWordChar(text[0])
-        // После выбора слова из подсказок стоит авто-пробел. Если следующим идёт знак
-        // препинания — убираем этот пробел, чтобы знак прилип к слову («слово,» а не «слово ,»).
+        // Стоит авто-пробел: если следом идёт знак препинания (или закрывающая кавычка) —
+        // убираем пробел, чтобы знак прилип к слову («слово,» а не «слово ,»).
         if (autoSpacePending) {
-            if (text.length == 1 && text[0] in attachLeft &&
+            if (text.length == 1 && (text[0] in attachLeft || isClosingQuote(ic, text[0])) &&
                 ic.getTextBeforeCursor(1, 0) == " ") {
                 ic.deleteSurroundingText(1, 0)
             }
@@ -147,9 +149,12 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         // На границе слова (не буква/апостроф) — запоминаем только что набранное слово.
         if (!isWord) learnCurrentWord()
-        // После точки автоматически ставим пробел (только в буквенном режиме).
-        if (text == "." && layer == Layer.ALPHA) ic.commitText(". ", 1)
-        else ic.commitText(text, 1)
+        val addSpace = needsSpaceAfter(ic, text)
+        ic.commitText(text, 1)
+        if (addSpace) {
+            ic.commitText(" ", 1)
+            autoSpacePending = true
+        }
         // #7: после ввода символа со страницы символов — вернуться на буквы.
         if (layer == Layer.SYMBOLS || layer == Layer.SYMBOLS2) {
             layer = Layer.ALPHA
@@ -157,6 +162,42 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
         }
         maybeAutoCaps() // сбрасывает разовый Shift и включает заглавную где нужно
         updateSuggestions()
+    }
+
+    /** Прямая кавычка " закрывающая, если до курсора их нечётное число. */
+    private fun isClosingQuote(ic: InputConnection, c: Char): Boolean {
+        if (c != '"') return false
+        val before = ic.getTextBeforeCursor(200, 0) ?: return false
+        return before.count { it == '"' } % 2 == 1
+    }
+
+    /**
+     * Нужен ли пробел после знака [text]: только после слова (не после пробела и не в начале),
+     * а после цифры точка, запятая и двоеточие идут без пробела (3.14, 1,5, 12:30).
+     * В адресах, e-mail, паролях и на цифровой раскладке пробел не ставим.
+     */
+    private fun needsSpaceAfter(ic: InputConnection, text: String): Boolean {
+        if (layer == Layer.NUMBERS || text.length != 1 || text[0] !in spaceAfter) return false
+        if (isTechnicalField()) return false
+        if (ic.getTextAfterCursor(1, 0)?.startsWith(" ") == true) return false
+        val prev = ic.getTextBeforeCursor(1, 0)?.lastOrNull() ?: return false
+        if (prev.isDigit()) return text[0] !in ".,:"
+        return isWordChar(prev) || Character.getType(prev) == Character.NON_SPACING_MARK.toInt() ||
+            prev in spaceAfter || prev in "\"%"
+    }
+
+    private fun isTechnicalField(): Boolean {
+        val type = currentInputEditorInfo?.inputType ?: return false
+        if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return true
+        return when (type and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_URI,
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD -> true
+            else -> false
+        }
     }
 
     override fun onCursorMove(steps: Int) {
@@ -259,6 +300,7 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     override fun onSpecial(code: KeyCode) {
         val ic = currentInputConnection ?: return
+        val hadAutoSpace = autoSpacePending
         autoSpacePending = false // любое спец-действие отменяет ожидание фантомного пробела
         when (code) {
             KeyCode.DELETE -> {
@@ -270,7 +312,7 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
             }
             KeyCode.SHIFT -> toggleShift()
             KeyCode.SPACE -> {
-                handleSpace(ic)
+                handleSpace(ic, hadAutoSpace)
                 maybeAutoCaps()
                 updateSuggestions()
             }
@@ -313,7 +355,12 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
     }
 
     /** Пробел; двойной пробел подряд после слова превращается в «. ». */
-    private fun handleSpace(ic: InputConnection) {
+    private fun handleSpace(ic: InputConnection, hadAutoSpace: Boolean) {
+        // Пробел после знака уже поставлен сам — привычное нажатие пробела не удваивает его.
+        if (hadAutoSpace) {
+            val tail = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+            if (tail.length == 2 && tail[1] == ' ' && tail[0] in spaceAfter) return
+        }
         learnCurrentWord()
         if (layer == Layer.ALPHA) {
             val before = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
