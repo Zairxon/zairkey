@@ -3,7 +3,6 @@ package com.zairxon.uzkeyboard
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Bundle
@@ -12,12 +11,12 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.WindowCompat
 import androidx.appcompat.app.AppCompatActivity
 
 /** Стартовый экран: включение/выбор клавиатуры, выбор темы, поле проверки. */
@@ -26,6 +25,13 @@ class SetupActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val t = Themes.current(this)
+        window.statusBarColor = t.background
+        window.navigationBarColor = t.background
+        val light = ColorUtils.calculateLuminance(t.background) > 0.5
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
 
         val scroll = ScrollView(this).apply { setBackgroundColor(t.background) }
         val root = LinearLayout(this).apply {
@@ -63,12 +69,10 @@ class SetupActivity : AppCompatActivity() {
             setPadding(0, dp(18), 0, dp(20))
         })
 
-        root.addView(Button(this).apply {
-            text = "Включить клавиатуру"
+        root.addView(ThemedUi.button(this, t, "Включить клавиатуру", accent = true).apply {
             setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         })
-        root.addView(Button(this).apply {
-            text = "Выбрать клавиатуру"
+        root.addView(ThemedUi.button(this, t, "Выбрать клавиатуру", accent = true).apply {
             setOnClickListener {
                 (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
             }
@@ -76,16 +80,14 @@ class SetupActivity : AppCompatActivity() {
 
         fun vibrationLabel() =
             if (Haptics.isEnabled(this)) "Вибрация клавиш: включена" else "Вибрация клавиш: выключена"
-        root.addView(Button(this).apply {
-            text = vibrationLabel()
+        root.addView(ThemedUi.button(this, t, vibrationLabel()).apply {
             setOnClickListener {
                 Haptics.setEnabled(this@SetupActivity, !Haptics.isEnabled(this@SetupActivity))
                 Haptics.tick(this@SetupActivity)
                 text = vibrationLabel()
             }
         })
-        root.addView(Button(this).apply {
-            text = "Очистить выученные слова"
+        root.addView(ThemedUi.button(this, t, "Очистить выученные слова").apply {
             var confirm = false // второе нажатие подтверждает — без системного диалога
             setOnClickListener {
                 if (!confirm) {
@@ -123,11 +125,7 @@ class SetupActivity : AppCompatActivity() {
                         .apply { if (i == 0) rightMargin = dp(6) else leftMargin = dp(6) }
                     setOnClickListener {
                         Themes.setCurrent(this@SetupActivity, theme.id)
-                        Toast.makeText(
-                            this@SetupActivity,
-                            "Тема «${theme.title}» применена. Откройте клавиатуру заново.",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        pendingToast = "Тема «${theme.title}» применена. Откройте клавиатуру заново."
                         recreate()
                     }
                 }
@@ -156,21 +154,31 @@ class SetupActivity : AppCompatActivity() {
             typeface = Fonts.regular(this@SetupActivity)
             setPadding(0, dp(28), 0, dp(8))
         })
-        root.addView(EditText(this).apply {
+        val field = EditText(this).apply {
             hint = "Печатайте здесь…"
             textSize = 18f
             gravity = Gravity.TOP or Gravity.START
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundColor(Color.parseColor("#F0F1F4"))
-            setTextColor(Color.parseColor("#101010"))
+            background = ThemedUi.rounded(this@SetupActivity, t.keyNormal)
+            setTextColor(t.text)
+            setHintTextColor(t.hint)
+            typeface = Fonts.regular(this@SetupActivity)
             minLines = 3
-        })
+        }
+        ThemedUi.themeSelectionMenu(field, t)
+        root.addView(field)
 
         scroll.addView(root)
         setContentView(scroll)
+        pendingToast?.let { ThemedUi.toast(this, t, it) }
+        pendingToast = null
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        var pendingToast: String? = null // показать после пересоздания экрана с новой темой
+    }
 }
 
 /** Мини-превью клавиатуры в цветах темы (как в Gboard): ряды клавиш, пробел и Enter. */
