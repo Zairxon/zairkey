@@ -74,6 +74,31 @@ class SetupActivity : AppCompatActivity() {
             }
         })
 
+        fun vibrationLabel() =
+            if (Haptics.isEnabled(this)) "Вибрация клавиш: включена" else "Вибрация клавиш: выключена"
+        root.addView(Button(this).apply {
+            text = vibrationLabel()
+            setOnClickListener {
+                Haptics.setEnabled(this@SetupActivity, !Haptics.isEnabled(this@SetupActivity))
+                Haptics.tick(this@SetupActivity)
+                text = vibrationLabel()
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "Очистить выученные слова"
+            var confirm = false // второе нажатие подтверждает — без системного диалога
+            setOnClickListener {
+                if (!confirm) {
+                    confirm = true
+                    text = "Нажмите ещё раз, чтобы очистить"
+                } else {
+                    WordStore.clearLearned(this@SetupActivity)
+                    confirm = false
+                    text = "Выученные слова удалены"
+                }
+            }
+        })
+
         root.addView(TextView(this).apply {
             text = "Тема оформления:"
             textSize = 16f

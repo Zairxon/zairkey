@@ -186,6 +186,23 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
             prev in spaceAfter || prev in "\"%"
     }
 
+    /** Поле пароля: ничего не подсказываем и не запоминаем. */
+    private fun isPasswordField(): Boolean {
+        val type = currentInputEditorInfo?.inputType ?: return false
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        return when (type and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+    }
+
+    /** Пароль или приложение просит не учиться (режим инкогнито) — слова не запоминаем. */
+    private fun isPrivateField(): Boolean = isPasswordField() ||
+        ((currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+
     private fun isTechnicalField(): Boolean {
         val type = currentInputEditorInfo?.inputType ?: return false
         if (type and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return true
@@ -219,8 +236,10 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
         if (cur.isNotEmpty()) ic.deleteSurroundingText(cur.length, 0)
         ic.commitText("$out ", 1)
         autoSpacePending = true // пробел авто — знак препинания следом его уберёт
-        WordStore.learn(this, word)
-        if (prev.isNotEmpty()) WordStore.learnPair(this, prev, word)
+        if (!isPrivateField()) {
+            WordStore.learn(this, word)
+            if (prev.isNotEmpty()) WordStore.learnPair(this, prev, word)
+        }
         maybeAutoCaps()
         updateSuggestions() // теперь курсор после слова → предскажет следующее
     }
@@ -246,6 +265,7 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     /** На границе слова: запоминаем слово и пару (пред.слово → это слово). */
     private fun learnCurrentWord() {
+        if (isPrivateField()) return
         val (prev, cur) = contextWords()
         // Не запоминаем «слова» без единой буквы (например одинокий апостроф).
         if (cur.isEmpty() || cur.none { it.isLetter() }) return
@@ -255,7 +275,7 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
 
     private fun updateSuggestions() {
         if (!::kbView.isInitialized) return
-        if (layer != Layer.ALPHA) { kbView.setSuggestions(emptyList()); return }
+        if (layer != Layer.ALPHA || isPasswordField()) { kbView.setSuggestions(emptyList()); return }
         val (prev, cur) = contextWords()
         // Сначала выученные слова (персональные), затем встроенный словарь по префиксу.
         val merged = LinkedHashSet<String>()
@@ -285,6 +305,30 @@ class UzKeyboardService : InputMethodService(), KeyboardView.Listener {
     override fun onHideKeyboard() {
         requestHideSelf(0)
     }
+
+    /** Долгое удержание ⌫ — удаляем по целому слову (вместе с пробелами после него). */
+    override fun onDeleteWord() {
+        val ic = currentInputConnection ?: return
+        autoSpacePending = false
+        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            ic.commitText("", 1)
+        } else {
+            val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: ""
+            var i = before.length
+            while (i > 0 && before[i - 1].isWhitespace()) i--
+            if (i > 0 && isWordOrDigit(before[i - 1])) {
+                while (i > 0 && isWordOrDigit(before[i - 1])) i--
+            } else {
+                while (i > 0 && !before[i - 1].isWhitespace() && !isWordOrDigit(before[i - 1])) i--
+            }
+            ic.deleteSurroundingText(maxOf(before.length - i, 1), 0)
+        }
+        maybeAutoCaps()
+        updateSuggestions()
+    }
+
+    private fun isWordOrDigit(c: Char): Boolean = isWordChar(c) || c.isDigit() ||
+        Character.getType(c) == Character.NON_SPACING_MARK.toInt()
 
     override fun onSuggestionDelete(word: String) {
         WordStore.block(this, word) // long-press по подсказке — скрыть слово навсегда

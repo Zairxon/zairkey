@@ -42,6 +42,14 @@ object WordStore {
         for (w in (sp.getString(KEY_BLOCK, "") ?: "").split('\n')) if (w.isNotEmpty()) blocked.add(w)
     }
 
+    /** Забыть всё выученное (скрытые пользователем слова остаются скрытыми). */
+    fun clearLearned(ctx: Context) {
+        ensure(ctx)
+        uni.clear()
+        bi.clear()
+        save(ctx)
+    }
+
     fun isBlocked(ctx: Context, word: String): Boolean {
         ensure(ctx)
         return blocked.contains(word.lowercase())

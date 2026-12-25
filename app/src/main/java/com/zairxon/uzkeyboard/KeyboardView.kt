@@ -34,6 +34,8 @@ class KeyboardView(context: Context) : View(context) {
         fun onSuggestionDelete(word: String)
         /** Кнопка «свернуть клавиатуру» в панели подсказок. */
         fun onHideKeyboard()
+        /** Долгое удержание ⌫: удалить слово целиком. */
+        fun onDeleteWord()
     }
 
     var listener: Listener? = null
@@ -436,6 +438,7 @@ class KeyboardView(context: Context) : View(context) {
         previewKey = downKey
         longPressFired = false
         spaceSwipeActive = false
+        if (downKey != null) Haptics.tick(context)
         if (downKey?.code == KeyCode.SPACE) {
             spaceStartX = x
             spaceLastStepX = x
@@ -510,9 +513,17 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun startDeleteRepeat() {
         val r = object : Runnable {
+            private var count = 0
             override fun run() {
-                listener?.onSpecial(KeyCode.DELETE)
-                handler.postDelayed(this, DELETE_REPEAT_MS)
+                // Сначала по букве, при долгом удержании — по целому слову.
+                if (count++ < DELETE_WORD_AFTER) {
+                    listener?.onSpecial(KeyCode.DELETE)
+                    handler.postDelayed(this, DELETE_REPEAT_MS)
+                } else {
+                    Haptics.tick(context)
+                    listener?.onDeleteWord()
+                    handler.postDelayed(this, DELETE_WORD_REPEAT_MS)
+                }
             }
         }
         deleteRunnable = r
@@ -650,5 +661,7 @@ class KeyboardView(context: Context) : View(context) {
         private const val LONGPRESS_MS = 300L
         private const val GLOBE_ARABIC_MS = 3000L
         private const val DELETE_REPEAT_MS = 55L
+        private const val DELETE_WORD_AFTER = 20 // букв подряд до перехода на слова (~1 сек)
+        private const val DELETE_WORD_REPEAT_MS = 280L
     }
 }
