@@ -15,7 +15,7 @@
 Kotlin, AGP 8.5.2 / Gradle 8.7 / Kotlin 1.9.24 / compileSdk 34 / minSdk 24.
 Зависимости: androidx.core-ktx, appcompat. applicationId `com.zairxon.uzkeyboard`.
 
-- Сборка: `.\gradlew.bat assembleDebug` (нужен `JAVA_HOME`)
+- Сборка: `.\gradlew.bat assembleDebug` (нужен `JAVA_HOME`). Ключ подписи не в репозитории: `D:\Keystores\zairkey` (переменные `ZAIRKEY_KEYSTORE`, `ZAIRKEY_PASS`), в CI — секреты `KS_B64`/`KS_PASS`; ключи в git не добавлять
 - APK → `app\build\outputs\apk\debug\app-debug.apk`, копия в корне `zairkey.apk`
 - Установка: `adb install -r zairkey.apk`
 - JDK 17: `C:\Program Files\Microsoft\jdk-17.0.20.8-hotspot`

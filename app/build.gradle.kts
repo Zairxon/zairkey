@@ -11,29 +11,32 @@ android {
         applicationId = "com.zairxon.uzkeyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 28
-        versionName = "2.17"
+        versionCode = 29
+        versionName = "2.18"
     }
 
-    // Фиксированный ключ подписи — одинаковый для локальных и CI-сборок, иначе Android
-    // требует удалить приложение перед установкой (несовпадение подписи). Пароль
-    // «android» как у debug-хранилища — не секрет; для личного sideload-приложения ок.
-    signingConfigs {
-        create("stable") {
-            storeFile = file("zairkey.keystore")
-            storePassword = "android"
-            keyAlias = "zairkey"
-            keyPassword = "android"
+    // Ключ подписи в репозитории не хранится (репозиторий публичный). CI берёт его из
+    // секретов KS_B64/KS_PASS; локальная копия — D:\\Keystores\\zairkey.
+    // Без переменных окружения debug подписывается обычным debug-ключом, release — никаким.
+    val ksFile = System.getenv("ZAIRKEY_KEYSTORE")
+    if (ksFile != null) {
+        signingConfigs {
+            create("stable") {
+                storeFile = file(ksFile)
+                storePassword = System.getenv("ZAIRKEY_PASS")
+                keyAlias = "zairkey"
+                keyPassword = System.getenv("ZAIRKEY_PASS")
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("stable")
+            signingConfig = signingConfigs.findByName("stable") ?: signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("stable")
+            signingConfig = signingConfigs.findByName("stable")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
